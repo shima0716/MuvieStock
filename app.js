@@ -6,14 +6,31 @@ const current=()=>parts[+$('part').value]
 function reset(){
  URL.revokeObjectURL(url);file=null;$('result').replaceChildren();$('send').disabled=true
 }
-async function work(fn){
+let timer,started,lastAdvance,previous
+function tick(){
+ const bar=$('bar'),now=Date.now(),elapsed=(now-started)/1000
+ if(previous!==bar.value){lastAdvance=now;previous=bar.value}
+ const waiting=now-lastAdvance>15000
+ const eta=elapsed*(1-bar.value)/bar.value
+ $('timing').textContent='経過 '+clock(elapsed)+' ・ '+(waiting?'15秒以上進捗の更新がありません':bar.value>0&&bar.value<1&&elapsed>=2?'残り約 '+clock(Math.ceil(eta)):'残り時間は未確定')
+ if(bar.hasAttribute('value'))$('timing').textContent+=' ・ '+Math.floor(bar.value*100)+'%'
+}
+function begin(message){
+ .hidden=!message.startsWith('iPhone')
+ clearInterval(timer);started=lastAdvance=Date.now();previous=0
+ $('stage').textContent=message;$('activity').hidden=false;$('bar').removeAttribute('value')
+ tick();timer=setInterval(tick,500)
+}
+function finish(){clearInterval(timer);$('activity').hidden=true}
+$('hideWait').onclick=finish
+async function work(fn,message='準備中…'){
  let lock
  for(const id of ['setup','part','merge','send','login','privacy','title','desc'])$(id).disabled=true
- $('bar').hidden=false;$('bar').value=0
+ begin(message)
  try{lock=await navigator.wakeLock?.request('screen').catch(()=>null);await fn()}
  catch(e){console.error(e);say('処理を停止しました。'+e.message)}
  finally{
- lock?.release();$('bar').hidden=true
+ lock?.release();finish()
  for(const id of ['setup','login','privacy','title','desc'])$(id).disabled=false
  $('part').disabled=$('merge').disabled=$('ai').disabled=!parts.length
  $('send').disabled=!(file&&token)
@@ -26,15 +43,25 @@ async function readClip(f){
  if(!v||!(duration>0&&isFinite(duration)))throw Error('動画の長さを取得できません。')
  const date=(await input.getMetadataTags().catch(()=>({}))).date || await movieDate(f).catch(()=>null)
  const thumb=document.createElement('canvas');thumb.width=96;thumb.height=72
- return {input,v,a,date:date?.getFullYear()>1904?date:null,duration,f,thumb,label:''}
+ let key=null,vc,ac
+ try{
+ vc=await v.getDecoderConfig();ac=a?await a.getDecoderConfig():null
+ if(vc&&['avc','hevc'].includes(v.codec)&&(!a||a.codec==='aac'&&ac)&&!(await v.hasHighDynamicRange())&&(await input.getTracks()).length===(a?2:1)){
+ const signature=config=>config&&[config,Array.from(new Uint8Array(config.description||[]))]
+ key=JSON.stringify([v.rotation,v.displayWidth,v.displayHeight,signature(vc),signature(ac)])
+ }
+ }catch{}
+ return {input,v,a,key,vc,ac,date:date?.getFullYear()>1904?date:null,duration,f,thumb,label:''}
  }catch(e){input.dispose();throw e}
 }
 for(const id of ['files','single','disk']){
  const picker=$(id)
  if(!picker)continue
+ picker.onclick=()=>begin('iPhoneで選択・準備中 ｜ 受け渡し待ち')
+ picker.oncancel=finish
  picker.onchange=()=>{
  const selected=Array.from(picker.files)
- if(!selected.length)return
+ if(!selected.length)return finish()
  picker.value=''
  const notice=$('notice')||$('msg')
  notice.textContent='動画を確認中…'
@@ -43,7 +70,9 @@ for(const id of ['files','single','disk']){
  try{
  for(const f of selected){
  notice.textContent=(added.length+1)+' / '+selected.length+' 本目を確認中…'
+ $('stage').textContent=notice.textContent+' '+f.name
  added.push(await readClip(f))
+ $('bar').value=added.length/selected.length
  }
  }catch(e){
  added.forEach(c=>c.input.dispose())
@@ -58,7 +87,7 @@ for(const id of ['files','single','disk']){
  clips.sort((x,y)=>(x.date||Infinity)-(y.date||Infinity)||x.f.lastModified-y.f.lastModified)
  for(const c of clips){
  const row=document.createElement('div');row.className='row'
- c.thumb.style.width='64px';row.append(c.thumb,(c.date?day(c.date):'日付不明')+' ・ '+clock(c.duration)+'　'+c.f.name);$('list').append(row)
+ c.thumb.style.width='64px';row.append(c.thumb,(c.date?day(c.date):'日付不明')+' ・ '+clock(c.duration)+' ・ '+c.v.displayWidth+'×'+c.v.displayHeight+'　'+c.f.name);$('list').append(row)
  }
  $('total').textContent=clips.length+' 本 ・ '+clock(clips.reduce((n,c)=>n+c.duration,0))
  group();say('書き出すパートを確認してください。')
@@ -80,7 +109,7 @@ function group(){
  parts=[];$('part').replaceChildren()
  for(const c of clips){
  let p=parts.at(-1)
- if(!p||p.time+c.duration>+$('limit').value){
+ if(!p||!c.key||p.items[0].key!==c.key||p.time+c.duration>+$('limit').value){
  p={time:0,items:[],title:(c.date?day(c.date):'思い出')+' ｜ Part '+(parts.length+1),desc:''};parts.push(p)
  }
  p.desc+=(p.items.length?'\n':'')+clock(p.time)+'  '+(c.date?day(c.date):c.f.name.replace(/[<>]/g,''))+' '+c.label
@@ -89,7 +118,12 @@ function group(){
  parts.forEach((p,i)=>$('part').add(new Option('Part '+(i+1)+' ・ '+p.items.length+'本 ・ '+clock(p.time),i)))
  showPart()
 }
-function showPart(){reset();$('title').value=current()?.title||'';$('desc').value=current()?.desc||''}
+function showPart(){
+ reset()
+ const p=current(),single=p?.items.length===1
+ $('merge').textContent=single?'元ファイルを使う':'このパートを結合'
+ $('plan').textContent=p?parts.length+'パート中 '+(Number($('part').value)+1)+' 番目 ・ '+(single?'1本のため変換不要':p.items.length+'本を無変換で結合')+' ・ 約 '+(p.items.reduce((n,c)=>n+c.f.size,0)/1e6).toFixed(1)+' MB。保存・投稿はパートごとに行います。':''
+ $('title').value=current()?.title||'';$('desc').value=current()?.desc||''}
 $('part').onchange=showPart;$('limit').onchange=group
 for(const id of ['title','desc'])$(id).oninput=()=>{if(current())current()[id]=$(id).value}
 $('copy').onclick=()=>navigator.clipboard.writeText($('desc').value).then(()=>say('コピーしました。'),()=>$('desc').select())
@@ -101,51 +135,35 @@ async function render(p){
  try{
  const target=new B.StreamTarget(new WritableStream({write:({position,data})=>stream.write({type:'write',position,data})}),{chunked:true})
  const out=new B.Output({format:new B.Mp4OutputFormat({fastStart:false}),target})
- const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720
- const ctx=canvas.getContext('2d',{alpha:false})
- const video=new B.CanvasSource(canvas,{codec:'avc',bitrate:4000000})
- out.addVideoTrack(video)
- const rate=48000
- const codec=await B.canEncodeAudio('aac',{sampleRate:rate,numberOfChannels:2,bitrate:128000})?'aac':'opus'
- const audio=new B.AudioBufferSource({codec,bitrate:128000})
- out.addAudioTrack(audio)
+ const first=p.items[0]
+ const video=new B.EncodedVideoPacketSource(first.v.codec)
+ out.addVideoTrack(video,{rotation:first.v.rotation})
+ const audio=first.a?new B.EncodedAudioPacketSource(first.a.codec):null
+ if(audio)out.addAudioTrack(audio)
  await out.start()
- let offset=0,written=0
- for(const c of p.items){
- say('結合中　'+c.f.name)
- const frames=new B.CanvasSink(c.v,{width:1280,height:720,fit:'contain',poolSize:2})
- const iterator=c.a?new B.AudioBufferSink(c.a).buffers():null
- let next=await iterator?.next(),seen=false,heard=false
- async function sound(end){
- while(written<end){
- const length=Math.min(8192,end-written)
- const buf=new AudioBuffer({numberOfChannels:2,length,sampleRate:rate})
- let i=0
- while(i<length&&next&&!next.done){
- const {buffer:b,timestamp:t}=next.value
- const start=Math.round((offset+t)*rate),stop=start+Math.round(b.duration*rate)
- if(written+i>=stop){next=await iterator.next();continue}
- if(written+i<start){i=start-written;continue}
- heard=true
- const l=b.getChannelData(0),r=b.getChannelData(b.numberOfChannels>1?1:0)
- const left=buf.getChannelData(0),right=buf.getChannelData(1)
- for(;i<length&&written+i<stop;i++){
- const j=Math.floor((written+i-start)*b.sampleRate/rate)
- left[i]=l[j]||0;right[i]=r[j]||0
+ let offset=0,bytes=0
+ const total=p.items.reduce((sum,c)=>sum+c.f.size,0)
+ for(const [index,c] of p.items.entries()){
+ $('stage').textContent='無変換で結合中 '+(index+1)+' / '+p.items.length+' 本 ・ '+c.f.name
+ const frames=new B.EncodedPacketSink(c.v).packets()
+ const sounds=audio?new B.EncodedPacketSink(c.a).packets():null
+ let frame=await frames.next(),sound=await sounds?.next()
+ if(frame.done||frame.value.type!=='key'||sound?.done)throw Error('この動画は無変換で結合できません。1本ずつ選択してください。')
+ while(!frame.done||sound&&!sound.done){
+ const isVideo=!frame.done&&(!sound||sound.done||frame.value.timestamp<=sound.value.timestamp)
+ const packet=(isVideo?frame:sound).value
+ // AAC encoder priming may precede the playable timeline.
+ if(!isVideo&&packet.timestamp+packet.duration<=0.000001){sound=await sounds.next();continue}
+ const source=isVideo?video:audio
+ await source.add(packet.clone({timestamp:offset+Math.max(0,packet.timestamp)}),{decoderConfig:isVideo?c.vc:c.ac})
+ bytes+=packet.data.byteLength
+ $('bar').value=Math.min(.99,bytes/total)
+ if(isVideo)frame=await frames.next()
+ else sound=await sounds.next()
  }
+ offset+=c.duration
  }
- await audio.add(buf);written+=length
- }
- }
- for await(const frame of frames.canvases()){
- const t=offset+Math.max(0,frame.timestamp)
- await sound(Math.round(t*rate))
- ctx.fillStyle='black';ctx.fillRect(0,0,1280,720);ctx.drawImage(frame.canvas,0,0)
- await video.add(t,frame.duration);seen=true;$('bar').value=t/p.time
- }
- offset+=c.duration;await sound(Math.round(offset*rate));await iterator?.return()
- if(!seen||(c.a&&!heard))throw Error(c.f.name+' の映像または音声を復号できません。')
- }
+ $('stage').textContent='MP4の保存を完了しています…'
  await out.finalize();await stream.close()
  return await handle.getFile()
  }catch(e){await stream.abort().catch(()=>{});throw e}
@@ -154,13 +172,18 @@ $('merge').onclick=()=>work(async()=>{
  reset()
  const p=current()
  if(p.time>43200)throw Error('12時間を超えています。')
- if(!navigator.locks)throw Error('ブラウザを更新してください。')
- file=await navigator.locks.request('moviestock',()=>render(p))
+ const single=p.items.length===1
+ if(!single&&!navigator.locks)throw Error('ブラウザを更新してください。')
+ file=single?p.items[0].f:await navigator.locks.request('moviestock',()=>render(p))
  url=URL.createObjectURL(file)
  $('result').innerHTML='<video playsinline controls></video><a download="MovieStock.mp4">MP4 を保存</a><button class="wide">一時ファイルを削除</button>'
  $('result').children[0].src=$('result').children[1].href=url
- $('result').lastChild.onclick=()=>work(async()=>{reset();await (await navigator.storage.getDirectory()).removeEntry('moviestock.mp4');say('削除しました。')})
- say('結合完了 ・ '+(file.size/1e6).toFixed(1)+' MB　映像と音声をご確認ください。')
+ if(single){
+ const link=$('result').children[1]
+ link.download=file.name;link.textContent='元ファイルを保存'
+ $('result').lastChild.remove()
+ }else $('result').lastChild.onclick=()=>work(async()=>{reset();await (await navigator.storage.getDirectory()).removeEntry('moviestock.mp4');say('削除しました。')})
+ say((single?'元ファイルを選択済み ・ ':'結合完了 ・ ')+(file.size/1e6).toFixed(1)+' MB　映像と音声をご確認ください。')
 })
 
 async function movieDate(f){
@@ -184,12 +207,13 @@ const script=src=>new Promise((resolve,reject)=>{
 })
 $('ai').onclick=()=>work(async()=>{
  if(!confirm('画像認識モデルをダウンロードします。見出しと編集内容を再生成しますか？'))return
- say('画像認識モデルを準備中…')
+ $('stage').textContent='画像認識モデルを準備中…'
  if(!window.tf)await script('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js')
  if(!window.mobilenet)await script('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js')
  model??=await mobilenet.load()
  const labels=[[/seashore|sandbar|coral reef/i,'海辺'],[/mountain|alp |volcano/i,'山'],[/lakeside/i,'湖畔'],[/cat,|tabby|persian cat/i,'猫'],[/retriever|terrier|poodle|husky|chihuahua/i,'犬'],[/pizza|burger|ice cream|hot pot|guacamole/i,'食事'],[/sports car|limousine|convertible/i,'車'],[/train|locomotive/i,'電車'],[/airliner/i,'飛行機'],[/castle/i,'お城'],[/flower|daisy/i,'花'],[/waterfall|fountain/i,'水辺']]
  for(const c of clips){
+ $('stage').textContent='画像を解析中 ・ '+c.f.name
  const votes={}
  const sink=new B.CanvasSink(c.v,{width:224,height:224,fit:'cover'})
  for(const ratio of [.1,.5,.9]){
@@ -233,7 +257,7 @@ function historyList(){
 historyList()
 async function upload(blob,metadata){
  const start=await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',{
- method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Upload-Content-Length':String(blob.size),'X-Upload-Content-Type':'video/mp4'},body:JSON.stringify(metadata)})
+ method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Upload-Content-Length':String(blob.size),'X-Upload-Content-Type':(blob.type||'video/mp4')},body:JSON.stringify(metadata)})
  const location=start.headers.get('Location')
  if(!start.ok||!location)throw Error('投稿開始エラー '+start.status+'　Google連携・API設定と利用枠を確認してください。')
  let pos=0,probe=false,tries=0
@@ -241,11 +265,12 @@ async function upload(blob,metadata){
  const end=Math.min(pos+8388608,blob.size)
  let res
  try{
- res=await fetch(location,{method:'PUT',headers:{'Content-Type':'video/mp4','Content-Range':'bytes '+(probe?'*':pos+'-'+(end-1))+'/'+blob.size},body:probe?null:blob.slice(pos,end)})
+ res=await fetch(location,{method:'PUT',headers:{'Content-Type':(blob.type||'video/mp4'),'Content-Range':'bytes '+(probe?'*':pos+'-'+(end-1))+'/'+blob.size},body:probe?null:blob.slice(pos,end)})
  }catch{}
- if(!res||res.status>=500){probe=true;await new Promise(r=>setTimeout(r,1000*2**tries++));continue}
+ if(!res||res.status>=500){$('stage').textContent='通信を再試行中…';probe=true;await new Promise(r=>setTimeout(r,1000*2**tries++));continue}
  if(res.status===308){
  const next=Number(res.headers.get('Range')?.split('-')[1]??-1)+1
+ $('stage').textContent='YouTubeへ送信中 ・ '+(next/1e6).toFixed(1)+' / '+(blob.size/1e6).toFixed(1)+' MB'
  tries=next>pos?0:tries+1;pos=next;probe=false;$('bar').value=pos/blob.size;continue
  }
  if(!res.ok)throw Error('投稿エラー '+res.status)
@@ -258,7 +283,7 @@ $('send').onclick=()=>work(async()=>{
  if(!title.trim()||/[<>]/.test(title+desc)||new Blob([desc]).size>5000)throw Error('タイトル・概要欄の長さや記号を確認してください。')
  const privacy=$('privacy')
  if(!confirm($('login').textContent+' に「'+title+'」を'+privacy.selectedOptions[0].text+'で投稿しますか？'))return
- say('送信中…')
+ $('stage').textContent='YouTubeへ送信中…';say('送信中…')
  const id=await upload(file,{snippet:{title,description:desc},status:{privacyStatus:privacy.value}})
  if(!id)throw Error('YouTubeで投稿結果をご確認ください。')
  localStorage.posts=JSON.stringify([id,...JSON.parse(localStorage.posts||'[]')]);historyList()
