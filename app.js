@@ -19,22 +19,42 @@ async function work(fn){
  $('send').disabled=!(file&&token)
  }
 }
-$('files').onchange=()=>work(async()=>{
- reset();clips.forEach(c=>c.input.dispose());clips=[];parts=[]
- $('list').replaceChildren();$('part').replaceChildren();$('desc').value=$('title').value='';$('total').textContent=''
- try{
- for(const f of $('files').files){
- say(f.name+' を確認中…')
+async function readClip(f){
  const input=new B.Input({source:new B.BlobSource(f),formats:B.ALL_FORMATS})
+ try{
  const v=await input.getPrimaryVideoTrack(),a=await input.getPrimaryAudioTrack(),duration=await input.computeDuration()
- if(!v||!(duration>0&&isFinite(duration)))throw Error(f.name+' を読み込めません。')
- const date=(await input.getMetadataTags()).date || await movieDate(f)
+ if(!v||!(duration>0&&isFinite(duration)))throw Error('動画の長さを取得できません。')
+ const date=(await input.getMetadataTags().catch(()=>({}))).date || await movieDate(f).catch(()=>null)
  const thumb=document.createElement('canvas');thumb.width=96;thumb.height=72
- try{const frame=await new B.CanvasSink(v,{width:96,height:72,fit:'cover'}).getCanvas(duration*.5)
- thumb.getContext('2d').drawImage(frame.canvas,0,0)}catch{}
- clips.push({input,v,a,date:date?.getFullYear()>1904?date:null,duration,f,thumb,label:''})
+ return {input,v,a,date:date?.getFullYear()>1904?date:null,duration,f,thumb,label:''}
+ }catch(e){input.dispose();throw e}
+}
+for(const id of ['files','single','disk']){
+ const picker=$(id)
+ if(!picker)continue
+ picker.onchange=()=>{
+ const selected=Array.from(picker.files)
+ if(!selected.length)return
+ picker.value=''
+ const notice=$('notice')||$('msg')
+ notice.textContent='動画を確認中…'
+ return work(async()=>{
+ const added=[]
+ try{
+ for(const f of selected){
+ notice.textContent=(added.length+1)+' / '+selected.length+' 本目を確認中…'
+ added.push(await readClip(f))
  }
- }catch(e){clips.forEach(c=>c.input.dispose());clips=[];throw e}
+ }catch(e){
+ added.forEach(c=>c.input.dispose())
+ notice.textContent=selected[added.length].name+' を読み込めません。選択前の一覧を保持しました。'
+ throw e
+ }
+ if(id==='files'){
+ clips.forEach(c=>c.input.dispose());clips=[]
+ }
+ clips.push(...added)
+ $('list').replaceChildren()
  clips.sort((x,y)=>(x.date||Infinity)-(y.date||Infinity)||x.f.lastModified-y.f.lastModified)
  for(const c of clips){
  const row=document.createElement('div');row.className='row'
@@ -42,7 +62,20 @@ $('files').onchange=()=>work(async()=>{
  }
  $('total').textContent=clips.length+' 本 ・ '+clock(clips.reduce((n,c)=>n+c.duration,0))
  group();say('書き出すパートを確認してください。')
-})
+ notice.textContent=clips.length+'本を読み込みました。続けて追加するか、下の「このパートを結合」を押してください。'
+ void thumbnails(added)
+ })
+ }
+}
+async function thumbnails(items){
+ for(const {input,v,thumb,duration} of items){
+ if(input.disposed)continue
+ try{
+ const frame=await new B.CanvasSink(v,{width:96,height:72,fit:'cover'}).getCanvas(duration*.5)
+ if(frame)thumb.getContext('2d').drawImage(frame.canvas,0,0)
+ }catch{}
+ }
+}
 function group(){
  parts=[];$('part').replaceChildren()
  for(const c of clips){
