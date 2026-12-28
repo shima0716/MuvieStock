@@ -1,0 +1,26 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MovieStock</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:920px;padding:24px 17px;background:#f4f5f9;color:#192039;font:15px/1.65 system-ui}header,section,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}header{font-size:23px;font-weight:750;letter-spacing:-1px;margin-bottom:25px}header img{vertical-align:middle;margin-right:9px;border-radius:11px}small,p{font-size:13px;color:#646b84;letter-spacing:0;font-weight:450}main{display:grid;grid-template-columns:1.2fr 1fr;gap:18px;align-items:start}article{padding:21px;background:white;border-radius:22px;box-shadow:0 5px 24px #1c245309;margin-bottom:16px;min-width:0}h2{margin:0;font-size:17px}button,select,input,textarea,.pick,a{font:inherit;border:0;border-radius:12px;padding:11px;background:#f0efff;color:#4938cd;cursor:pointer;font-weight:600}button:disabled{opacity:.44;cursor:default}.hero{background:linear-gradient(123deg,#29226f,#6049da);position:relative;color:white;overflow:hidden;padding:26px}.hero svg{position:absolute;right:-20px;top:3px;width:49%;pointer-events:none}.hero h1{font-size:25px;margin:0 0 19px}.pick{display:inline-block;background:white;padding:12px 18px;position:relative}.wide,textarea,input[type=text],video{width:100%;margin-top:12px}.primary{background:#5842dc;color:white}.row{padding:11px 0;border-bottom:1px solid #edf0f6}textarea,input[type=text]{font-size:16px;font-weight:400;background:#f6f7fa;color:inherit;cursor:text}textarea{font-size:14px;line-height:1.9}summary{cursor:pointer}progress{width:100%;accent-color:#5842dc}#msg{overflow-wrap:anywhere;color:#4735bc}#list{max-height:310px;overflow:auto}#list .row{justify-content:start;overflow-wrap:anywhere}canvas{border-radius:8px;background:#171833}a{display:block;text-align:center;text-decoration:none;margin-top:10px}fieldset{border:none;margin:0;padding:0;min-width:0}fieldset:disabled .pick{pointer-events:none} @media(max-width:720px){main{display:block}.hero{padding:20px}.hero h1{font-size:21px}article{padding:17px}}
+</style>
+<header><span><img src="icon.png" width="38">MovieStock</span><small>端末内で編集</small></header>
+<main><div><fieldset id="setup"><article class="hero">
+<svg viewBox="0 0 200 190"><g transform="rotate(14 100 95)"><rect x="56" y="8" width="116" height="145" rx="17" fill="#988afa"/><rect x="40" y="24" width="116" height="145" rx="17" fill="#ccc5ff"/><rect x="24" y="40" width="116" height="145" rx="17" fill="#19164d"/><circle cx="82" cy="107" r="32" fill="#caff98"/><path d="M74 92L97 107L74 122Z" fill="#19164d"/></g></svg>
+<h1>思い出を、<br>ひとつの動画に。</h1><label class="pick">＋ 動画を選択<input hidden type=file multiple accept="video/*" id="files"></label></article>
+<article><section><h2>動画リスト</h2><small id="total">0 本</small></section><div id="list"><p>複数選択できます。撮影日時順に並べます。</p></div>
+<div class="row">1本の目安<select id="limit"><option value="1800">30分</option><option value="3600" selected>1時間</option><option value="7200">2時間</option></select></div>
+<p>元動画の途中では分割しません。日付が不明な場合は更新日順で末尾にまとめます。</p>
+<button id="ai" disabled class="wide">AIで見出しを推定</button><small>任意 • 初回に画像認識モデルを取得します。</small></article></fieldset>
+<article><section><h2>タイムスタンプ</h2><button id="copy">コピー</button></section>
+<select class="wide" disabled id="part"><option>動画を選択してください</option></select>
+<input type=text id="title" maxlength="100" placeholder="動画タイトル"><textarea id="desc" rows="5" placeholder="00:00　撮影日と見出し"></textarea>
+<small>編集できます。まとめる時間を変更すると再生成します。</small></article></div>
+<div><article><h2>動画の書き出し</h2><p>横長 HD（720p）で全体を収めます。完了まで画面を開いたままにしてください。</p>
+<button id="merge" disabled class="primary wide">このパートを結合</button><progress value="0" hidden id="bar"></progress>
+<p id="msg" role="status">動画は投稿するまで端末内に残ります。</p><div id="result"></div></article>
+<article><h2>YouTube に投稿</h2><div class="row">公開範囲<select id="privacy"><option value="private">非公開</option><option value="unlisted">限定公開</option><option value="public">公開</option></select></div>
+<details><summary>初回の Google 連携設定</summary><input type=text id="client" placeholder="OAuth クライアント ID"><p>ウェブ用のクライアント ID を入力してください。シークレットは不要です。</p></details>
+<button class="wide" id="login">Google アカウントを選択</button><button id="send" class="wide primary" disabled>YouTube に投稿</button>
+<p>投稿後に処理結果と画質を必ず確認してください。元動画は削除されません。</p>
+<details><summary>この端末の投稿履歴</summary><div id="history"></div></details></article></div></main>
+<script src="bunny.js"></script><script src="app.js"></script></html>
