@@ -16,7 +16,7 @@ function tick(){
  if(bar.hasAttribute('value'))$('timing').textContent+=' ・ '+Math.floor(bar.value*100)+'%'
 }
 function begin(message){
- .hidden=!message.startsWith('iPhone')
+ document.getElementById("hideWait").hidden=!message.startsWith('iPhone')
  clearInterval(timer);started=lastAdvance=Date.now();previous=0
  $('stage').textContent=message;$('activity').hidden=false;$('bar').removeAttribute('value')
  tick();timer=setInterval(tick,500)
