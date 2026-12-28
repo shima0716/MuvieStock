@@ -13,20 +13,31 @@ function tick(){
  const waiting=now-lastAdvance>15000
  const eta=elapsed*(1-bar.value)/bar.value
  $('timing').textContent='経過 '+clock(elapsed)+' ・ '+(waiting?'15秒以上進捗の更新がありません':bar.value>0&&bar.value<1&&elapsed>=2?'残り約 '+clock(Math.ceil(eta)):'残り時間は未確定')
- if(bar.hasAttribute('value'))$('timing').textContent+=' ・ '+Math.floor(bar.value*100)+'%'
+ if(bar.value===1)$('timing').textContent='所要時間 '+clock(elapsed)
+ if(bar.hasAttribute('value')&&!$('activity').classList.contains('loading'))$('timing').textContent+=' ・ '+Math.floor(bar.value*100)+'%'
 }
-function begin(message){
+function batchProgress(done,total,name=''){
+ $('count').textContent=done+' / '+total+' 本完了'
+ $('percent').textContent=Math.floor(100*done/total)+'%'
+ $('filename').textContent=name
+ $('bar').value=done/total
+ tick()
+}
+function begin(message,total){
+ $('activity').classList.toggle('loading',!!total)
+ $('filename').textContent=''
  document.getElementById("hideWait").hidden=!message.startsWith('iPhone')
  clearInterval(timer);started=lastAdvance=Date.now();previous=0
  $('stage').textContent=message;$('activity').hidden=false;$('bar').removeAttribute('value')
+ if(total)batchProgress(0,total)
  tick();timer=setInterval(tick,500)
 }
 function finish(){clearInterval(timer);$('activity').hidden=true}
 $('hideWait').onclick=finish
-async function work(fn,message='準備中…'){
+async function work(fn,message='準備中…',total=0){
  let lock
  for(const id of ['setup','part','merge','send','login','privacy','title','desc'])$(id).disabled=true
- begin(message)
+ begin(message,total)
  try{lock=await navigator.wakeLock?.request('screen').catch(()=>null);await fn()}
  catch(e){console.error(e);say('処理を停止しました。'+e.message)}
  finally{
@@ -64,15 +75,14 @@ for(const id of ['files','single','disk']){
  if(!selected.length)return finish()
  picker.value=''
  const notice=$('notice')||$('msg')
- notice.textContent='動画を確認中…'
+ notice.textContent=''
  return work(async()=>{
  const added=[]
  try{
  for(const f of selected){
- notice.textContent=(added.length+1)+' / '+selected.length+' 本目を確認中…'
- $('stage').textContent=notice.textContent+' '+f.name
+ batchProgress(added.length,selected.length,f.name)
  added.push(await readClip(f))
- $('bar').value=added.length/selected.length
+ if(added.length<selected.length)batchProgress(added.length,selected.length)
  }
  }catch(e){
  added.forEach(c=>c.input.dispose())
@@ -91,9 +101,12 @@ for(const id of ['files','single','disk']){
  }
  $('total').textContent=clips.length+' 本 ・ '+clock(clips.reduce((n,c)=>n+c.duration,0))
  group();say('書き出すパートを確認してください。')
- notice.textContent=clips.length+'本を読み込みました。続けて追加するか、下の「このパートを結合」を押してください。'
+ notice.textContent=selected.length+'本の読み込み完了（100%）。一覧は合計'+clips.length+'本です。'
+ $('stage').textContent='読み込み完了'
+ batchProgress(selected.length,selected.length)
  void thumbnails(added)
- })
+ await new Promise(resolve=>setTimeout(resolve,650))
+ },'動画を読み込み中',selected.length)
  }
 }
 async function thumbnails(items){
